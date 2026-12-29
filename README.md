@@ -25,9 +25,6 @@ In effect, Claude gains the multimodal video input you know from models such as 
 - "When does the error message show up and what does it say?"
 - "How is this video structured? What happens in the first ten seconds?"
 
-## Limits
-Claude gets a description from a small model, not the pixels themselves. For long videos only a few frames per
-second (or fewer) are seen, so very short moments and tiny text can be missed.
 
 ## Requirements
 - Windows 11 with an NVIDIA graphics card
