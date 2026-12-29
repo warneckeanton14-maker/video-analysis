@@ -1,7 +1,7 @@
-"""Whisper Diktat - lokale Spracherkennung (whisper.cpp) mit Hotkey,
-Tray-Symbol, Einstellungsfenster, Modell-Katalog und schwebendem Mikrofon-Button.
+"""WhisperDiktat - local speech recognition (whisper.cpp) with a hotkey,
+tray icon, settings window, model catalog and floating microphone button.
 
-Standard: Caps Lock druecken = Aufnahme starten, nochmal druecken = stoppen und einfuegen.
+Default: press Caps Lock to start recording, press it again to stop and insert the text.
 """
 import ctypes
 import ctypes.wintypes
@@ -25,56 +25,56 @@ RES = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 os.makedirs(MODELS_DIR, exist_ok=True)
 
 SAMPLE_RATE = 16000
-HOLD_DELAY = 0.2      # nur bei reinen Modifier-Kombis (z. B. Strg+Alt) im Halten-Modus
+HOLD_DELAY = 0.2      # modifier-only combos (e.g. Ctrl+Alt) in hold mode only
 MIN_AUDIO = 0.4
-VK_MASK = 0xE8        # unbelegte Taste: verhindert, dass Alt-Loslassen das Menue oeffnet
-MODIFIER_SCANS = {29, 42, 54, 56, 91, 92}   # Strg, Shift l/r, Alt, Win l/r
-SCAN_ALIAS = {54: 42, 92: 91}               # rechte Shift/Win wie linke behandeln
-NICE_NAMES = {58: "Caps Lock", 29: "Strg", 42: "Shift", 56: "Alt", 91: "Win",
-              57: "Leertaste", 15: "Tab", 1: "Esc", 28: "Enter"}
+VK_MASK = 0xE8        # unused key: stops the release of Alt from opening the menu
+MODIFIER_SCANS = {29, 42, 54, 56, 91, 92}   # Ctrl, Shift l/r, Alt, Win l/r
+SCAN_ALIAS = {54: 42, 92: 91}               # treat right Shift/Win like the left ones
+NICE_NAMES = {58: "Caps Lock", 29: "Ctrl", 42: "Shift", 56: "Alt", 91: "Win",
+              57: "Space", 15: "Tab", 1: "Esc", 28: "Enter"}
 
-# Laufzeit: whisper.cpp (whisper-server.exe) - CUDA, sonst automatisch CPU.
-# Modelle: GGML-Dateien aus ggerganov/whisper.cpp auf Hugging Face.
+# runtime: whisper.cpp (whisper-server.exe) - CUDA, otherwise CPU automatically.
+# models: GGML files from ggerganov/whisper.cpp on Hugging Face.
 HF_BASE = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/"
 GGML_DIR = os.path.join(MODELS_DIR, "ggml")
-# id, Anzeigename, GGML-Name, Beschreibung, 5-Bit-Typ, {Stufe: MB}
+# id, display name, GGML name, description, 5-bit type, {precision: MB}
 CATALOG = [
-    ("turbo", "Turbo V3", "large-v3-turbo", "Schnell und sehr genau (empfohlen)", "q5_0",
+    ("turbo", "Turbo V3", "large-v3-turbo", "Fast and very accurate (recommended)", "q5_0",
      {"16": 1549, "8": 834, "5": 547}),
-    ("large-v3", "Large V3", "large-v3", "Höchste Genauigkeit, langsamer", "q5_0",
+    ("large-v3", "Large V3", "large-v3", "Highest accuracy, slower", "q5_0",
      {"16": 2952, "5": 1031}),
-    ("medium", "Medium", "medium", "Gut, mittelschnell", "q5_0", {"16": 1463, "8": 785, "5": 514}),
-    ("small", "Small", "small", "Schnell, für schwächere PCs und Handys", "q5_1",
+    ("medium", "Medium", "medium", "Good, medium speed", "q5_0", {"16": 1463, "8": 785, "5": 514}),
+    ("small", "Small", "small", "Fast, for weaker PCs and phones", "q5_1",
      {"16": 465, "8": 252, "5": 181}),
-    ("base", "Base", "base", "Sehr schnell, ungenauer", "q5_1", {"16": 141, "8": 78, "5": 57}),
-    ("tiny", "Tiny", "tiny", "Am schnellsten, am ungenauesten", "q5_1", {"16": 74, "8": 42, "5": 31}),
+    ("base", "Base", "base", "Very fast, less accurate", "q5_1", {"16": 141, "8": 78, "5": 57}),
+    ("tiny", "Tiny", "tiny", "Fastest, least accurate", "q5_1", {"16": 74, "8": 42, "5": 31}),
 ]
 CAT = {c[0]: c for c in CATALOG}
-# Quantisierung: id, Anzeige, GGML-Typ (None = 5-Bit-Typ des Modells), Hinweis
+# quantization: id, label, GGML type (None = the model's 5-bit type), hint
 PRECISIONS = [
-    ("16", "16 Bit", "f16", "volle Qualität (Standard)"),
-    ("8", "8 Bit", "q8_0", "kaum Verlust, halb so groß"),
-    ("5", "5 Bit", None, "kleiner, gut fürs Handy"),
-    ("4", "4 Bit", "q4_0", "kleinste Datei, ungenauer"),
+    ("16", "16 bit", "f16", "full quality (default)"),
+    ("8", "8 bit", "q8_0", "almost no loss, half the size"),
+    ("5", "5 bit", None, "smaller, good for phones"),
+    ("4", "4 bit", "q4_0", "smallest file, less accurate"),
 ]
 PREC = {p[0]: p for p in PRECISIONS}
-# Kleine Modelle brauchen nicht alle Stufen
+# small models do not need every precision
 MODEL_PRECS = {"tiny": ("16", "8"), "base": ("16", "8", "5")}
 
 
 def precs_for(mid):
     return MODEL_PRECS.get(mid, tuple(PREC))
-LANGS = [("de", "Deutsch"), ("en", "Englisch"), ("auto", "Automatisch erkennen")]
+LANGS = [("de", "German"), ("en", "English"), ("auto", "Detect automatically")]
 
 DEFAULTS = {
     "hotkey": [58], "hotkey_label": "Caps Lock", "mode": "toggle",
-    "model": "turbo", "precision": "16", "language": "de", "device": "", "beeps": True,
+    "model": "turbo", "precision": "16", "language": "auto", "device": "", "beeps": True,
     "float_button": True, "float_only_text": True, "float_pos": None,
 }
 STARTUP_LNK = os.path.join(os.environ.get("APPDATA", ""),
                            r"Microsoft\Windows\Start Menu\Programs\Startup\Whisper Diktat.lnk")
 
-# Als EXE ohne Konsole sind stdout/stderr None -> Bibliotheken, die darauf schreiben, stuerzen ab
+# as a windowed EXE stdout/stderr are None -> libraries writing to them would crash
 if sys.stdout is None or sys.stderr is None:
     _devnull = open(os.devnull, "w", encoding="utf-8")
     if sys.stdout is None:
@@ -93,7 +93,7 @@ if _HAS_CONSOLE:
 user32 = ctypes.windll.user32
 kernel32 = ctypes.windll.kernel32
 
-# whisper.cpp liegt neben der EXE (Build) bzw. unter ~/WhisperDiktat/runtime (Entwicklung)
+# whisper.cpp sits next to the EXE (build) or in ~/WhisperDiktat/runtime (development)
 _wcpp_candidates = [os.path.join(os.path.dirname(sys.executable), "whispercpp")] if FROZEN else []
 _wcpp_candidates.append(os.path.join(DATA, "runtime", "whispercpp"))
 WCPP_DIR = next((d for d in _wcpp_candidates if os.path.isfile(os.path.join(d, "whisper-server.exe"))),
@@ -107,7 +107,7 @@ import pyperclip  # noqa: E402
 import sounddevice as sd  # noqa: E402
 
 
-# ---------------- Hilfen ----------------
+# ---------------- helpers ----------------
 def load_config():
     cfg = dict(DEFAULTS)
     try:
@@ -116,7 +116,7 @@ def load_config():
     except FileNotFoundError:
         pass
     except Exception as e:  # noqa: BLE001
-        log.warning("config.json unlesbar (%s), nehme Standard.", e)
+        log.warning("config.json is unreadable (%s), using defaults.", e)
     return cfg
 
 
@@ -140,7 +140,7 @@ def is_downloaded(mid, prec):
 
 
 def hf_file(mid, prec):
-    """Dateiname auf Hugging Face, oder None, wenn die Stufe lokal umgerechnet wird."""
+    """File name on Hugging Face, or None if this precision is converted locally."""
     if prec not in CAT[mid][5]:
         return None
     t = ggml_type(mid, prec)
@@ -185,7 +185,7 @@ def norm_scan(sc):
 
 
 def input_devices():
-    """Eingabegeraete der Standard-Host-API (wie Windows sie zeigt)."""
+    """Input devices of the default host API (as Windows shows them)."""
     try:
         default_in = sd.default.device[0]
         api = sd.query_devices(default_in)["hostapi"] if default_in is not None and default_in >= 0 else 0
@@ -195,7 +195,7 @@ def input_devices():
                 names.append(d["name"])
         return api, names
     except Exception as e:  # noqa: BLE001
-        log.warning("Geraeteliste: %s", e)
+        log.warning("Device list: %s", e)
         return 0, []
 
 
@@ -206,7 +206,7 @@ def resolve_device(name):
     for i, d in enumerate(sd.query_devices()):
         if d["name"] == name and d["hostapi"] == api and d["max_input_channels"] > 0:
             return i
-    log.warning("Mikrofon '%s' nicht gefunden, nehme Standard.", name)
+    log.warning("Microphone '%s' not found, using the default.", name)
     return None
 
 
@@ -234,13 +234,13 @@ def set_autostart(on):
     return os.path.exists(STARTUP_LNK)
 
 
-# ---------------- Modelle ----------------
+# ---------------- models ----------------
 class ModelManager:
-    """Laedt GGML-Dateien von Hugging Face; 4 Bit (und fehlende 8 Bit) werden
-    lokal aus der 16-Bit-Datei erzeugt."""
+    """Downloads GGML files from Hugging Face; 4-bit (and missing 8-bit) files are
+    created locally from the 16-bit file."""
 
     def __init__(self):
-        self.progress = {}   # "mid:prec" -> (fertig, gesamt, Phase)
+        self.progress = {}   # "mid:prec" -> (done, total, phase)
         self.errors = {}
 
     @staticmethod
@@ -255,13 +255,13 @@ class ModelManager:
         if k in self.progress or is_downloaded(mid, prec):
             return
         self.errors.pop(k, None)
-        self.progress[k] = (0, 1, "Lädt")
+        self.progress[k] = (0, 1, "Downloading")
         threading.Thread(target=self._run, args=(mid, prec, on_done), daemon=True).start()
 
     def _fetch(self, k, fname, dest):
         import urllib.request
         part = dest + ".part"
-        log.info("Lade %s herunter ...", fname)
+        log.info("Downloading %s ...", fname)
         req = urllib.request.Request(HF_BASE + fname, headers={"User-Agent": "WhisperDiktat"})
         with urllib.request.urlopen(req, timeout=60) as r, open(part, "wb") as f:
             total = int(r.headers.get("Content-Length") or 0) or 1
@@ -272,9 +272,9 @@ class ModelManager:
                     break
                 f.write(chunk)
                 done += len(chunk)
-                self.progress[k] = (done, total, "Lädt")
+                self.progress[k] = (done, total, "Downloading")
         if total > 1 and done != total:
-            raise IOError(f"Download unvollständig ({done} von {total} Bytes)")
+            raise IOError(f"Download incomplete ({done} of {total} bytes)")
         os.replace(part, dest)
 
     def _run(self, mid, prec, on_done):
@@ -292,17 +292,17 @@ class ModelManager:
                     self._fetch(k, hf_file(mid, "16"), src)
                     tmp_src = src
                 out = dest + ".part"
-                self.progress[k] = (0, 1, "Rechne um")
-                log.info("Erzeuge %s aus %s ...", os.path.basename(dest), os.path.basename(src))
+                self.progress[k] = (0, 1, "Converting")
+                log.info("Creating %s from %s ...", os.path.basename(dest), os.path.basename(src))
                 r = subprocess.run([os.path.join(WCPP_DIR, "whisper-quantize.exe"), src, out,
                                     ggml_type(mid, prec)], capture_output=True, text=True,
                                    errors="replace", creationflags=NO_WINDOW)
                 if r.returncode != 0 or not os.path.isfile(out):
                     raise RuntimeError("whisper-quantize: " + (r.stdout + r.stderr).strip()[-300:])
                 os.replace(out, dest)
-            log.info("Modell %s (%s Bit) bereit: %s", mid, prec, dest)
+            log.info("Model %s (%s bit) ready: %s", mid, prec, dest)
         except Exception as e:  # noqa: BLE001
-            log.exception("Download/Umrechnung %s fehlgeschlagen", k)
+            log.exception("Download/conversion of %s failed", k)
             self.errors[k] = str(e)
             for p in (dest + ".part", model_path(mid, "16") + ".part"):
                 try:
@@ -310,7 +310,7 @@ class ModelManager:
                 except OSError:
                     pass
         finally:
-            if tmp_src:   # 16-Bit-Datei nur als Zwischenschritt geladen
+            if tmp_src:   # the 16-bit file was only an intermediate step
                 try:
                     os.remove(tmp_src)
                 except OSError:
@@ -327,9 +327,9 @@ class ModelManager:
             pass
 
 
-# ---------------- whisper.cpp-Server ----------------
+# ---------------- whisper.cpp server ----------------
 def _kill_on_close_job():
-    """Job-Objekt: whisper-server.exe endet automatisch mit der App (auch bei Absturz)."""
+    """Job object: whisper-server.exe ends together with the app (also on a crash)."""
     class BASIC(ctypes.Structure):
         _fields_ = [("a", ctypes.c_int64), ("b", ctypes.c_int64), ("LimitFlags", ctypes.c_uint32),
                     ("c", ctypes.c_size_t), ("d", ctypes.c_size_t), ("e", ctypes.c_uint32),
@@ -361,7 +361,7 @@ class WhisperServer:
             args += ["--vad", "-vm", VAD_MODEL]
         if not gpu:
             args.append("-ng")
-        env = dict(os.environ, CUDA_CACHE_MAXSIZE="4294967296")  # Blackwell: JIT-Kernel cachen
+        env = dict(os.environ, CUDA_CACHE_MAXSIZE="4294967296")  # Blackwell: cache JIT kernels
         self.log_path = os.path.join(DATA, "whisper-server.log")
         self._logf = open(self.log_path, "w", encoding="utf-8", errors="replace")
         self.proc = subprocess.Popen(args, cwd=WCPP_DIR, env=env, stdout=self._logf,
@@ -370,7 +370,7 @@ class WhisperServer:
         try:
             kernel32.AssignProcessToJobObject(_JOB, int(self.proc._handle))
         except Exception:  # noqa: BLE001
-            log.warning("Job-Objekt nicht zugewiesen")
+            log.warning("Job object not assigned")
         self.url = f"http://127.0.0.1:{self.port}"
         self.where = "?"
 
@@ -379,14 +379,14 @@ class WhisperServer:
         t_end = time.time() + timeout
         while time.time() < t_end:
             if self.proc.poll() is not None:
-                raise RuntimeError(f"whisper-server beendet (Code {self.proc.returncode}): {self.tail()}")
+                raise RuntimeError(f"whisper-server exited (Code {self.proc.returncode}): {self.tail()}")
             try:
                 urllib.request.urlopen(self.url + "/health", timeout=1).read()
                 break
             except Exception:  # noqa: BLE001
                 time.sleep(0.2)
         else:
-            raise RuntimeError("whisper-server antwortet nicht")
+            raise RuntimeError("whisper-server does not answer")
         self._logf.flush()
         with open(self.log_path, encoding="utf-8", errors="replace") as f:
             txt = f.read()
@@ -434,7 +434,7 @@ class WhisperServer:
 _JOB = _kill_on_close_job()
 
 
-# ---------------- Diktat-Kern ----------------
+# ---------------- dictation core ----------------
 class Dictation:
     def __init__(self, cfg):
         self.cfg = cfg
@@ -443,7 +443,7 @@ class Dictation:
         self.model = None
         self.model_id = None
         self.model_prec = None
-        self.model_status = "Kein Modell geladen"
+        self.model_status = "No model loaded"
         self.loading = False
         self.pressed = set()
         self.combo_active = False
@@ -454,12 +454,12 @@ class Dictation:
         self.frames = []
         self.stream = None
         self.timer = None
-        self.capture = None       # Callback beim Aufnehmen eines neuen Hotkeys
+        self.capture = None       # callback while a new hotkey is being recorded
         self.jobs = queue.Queue()
         self.apply_hotkey()
         threading.Thread(target=self._worker, daemon=True).start()
 
-    # --- Zustand ---
+    # --- state ---
     @property
     def state(self):
         if self.recording:
@@ -472,7 +472,7 @@ class Dictation:
         if self.cfg.get("beeps", True):
             threading.Thread(target=winsound.Beep, args=(freq, ms), daemon=True).start()
 
-    # --- Modell ---
+    # --- model ---
     def load_model_async(self, mid=None, prec=None):
         mid = mid or self.cfg["model"]
         self.loading = True
@@ -488,18 +488,18 @@ class Dictation:
     def _load_model_locked(self, mid, prec):
         name = CAT[mid][1]
         prec = prec if prec in PREC else "16"
-        bits = f"{prec} Bit"
+        bits = f"{prec} bit"
         if not is_downloaded(mid, prec):
-            self.model_status = f"{name} ({bits}) ist nicht heruntergeladen"
+            self.model_status = f"{name} ({bits}) is not downloaded"
             log.warning(self.model_status)
             return
         if not os.path.isfile(os.path.join(WCPP_DIR, "whisper-server.exe")):
-            self.model_status = f"whisper.cpp fehlt in {WCPP_DIR}"
+            self.model_status = f"whisper.cpp is missing in {WCPP_DIR}"
             log.error(self.model_status)
             return
         self.loading = True
-        self.model_status = f"Lade {name} ({bits}) …"
-        log.info("Lade Modell %s (%s) mit whisper.cpp ...", mid, bits)
+        self.model_status = f"Loading{name} ({bits}) …"
+        log.info("Loading model %s (%s) with whisper.cpp ...", mid, bits)
         path = model_path(mid, prec)
         warm = os.path.join(WCPP_DIR, "warmup.wav")
         with self.lock:
@@ -513,14 +513,14 @@ class Dictation:
                 try:
                     srv = WhisperServer(path, gpu=gpu)
                     srv.wait_ready()
-                    # Probelauf: beim allerersten Start uebersetzt der Treiber die GPU-Kernel (kann dauern)
-                    self.model_status = f"Lade {name} ({bits}) – erster Start auf der Grafikkarte dauert länger …"
+                    # warm-up: on the very first start the driver compiles the GPU kernels (can take a while)
+                    self.model_status = f"Loading{name} ({bits}) – the first start on the GPU takes longer …"
                     t0 = time.time()
                     if os.path.isfile(warm):
                         with wave.open(warm) as w:
                             a = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
                         srv.transcribe(a.astype(np.float32) / 32768, self.lang() or "de")
-                    log.info("Probelauf %.1fs", time.time() - t0)
+                    log.info("Warm-up %.1fs", time.time() - t0)
                     break
                 except Exception as e:  # noqa: BLE001
                     tail = srv.tail() if srv else ""
@@ -529,14 +529,14 @@ class Dictation:
                     srv = None
                     if not gpu:
                         raise
-                    log.warning("Start mit GPU fehlgeschlagen (%s), nehme CPU. %s", e, tail[-300:])
+                    log.warning("Start on the GPU failed (%s), using the CPU. %s", e, tail[-300:])
             with self.lock:
                 self.model, self.model_id, self.model_prec = srv, mid, prec
             self.model_status = f"{name} bereit ({srv.where}, {bits})"
-            log.info("Modell %s auf %s geladen (%s, %s).", mid, srv.where, bits, os.path.basename(path))
+            log.info("Model %s loaded on %s (%s, %s).", mid, srv.where, bits, os.path.basename(path))
         except Exception as e:  # noqa: BLE001
-            log.exception("Modell %s laden fehlgeschlagen", mid)
-            self.model_status = f"Fehler beim Laden von {name}: {e}"
+            log.exception("Loading model %s failed", mid)
+            self.model_status = f"Error while loading {name}: {e}"
         finally:
             self.loading = False
 
@@ -555,13 +555,13 @@ class Dictation:
         with self.lock:
             self.combo = {norm_scan(s) for s in self.cfg["hotkey"]}
             self.mod_only = self.combo <= MODIFIER_SCANS
-            # einzelne normale Taste (z. B. Caps Lock) wird geschluckt
+            # a single normal key (e.g. Caps Lock) is swallowed
             self.suppress = len(self.combo) == 1 and not self.mod_only
             self.pressed.clear()
             self.combo_active = False
 
     def on_key(self, e):
-        """keyboard-Hook (blockierend). True = Taste durchlassen."""
+        """keyboard hook (blocking). True = let the key pass."""
         if e.scan_code == -VK_MASK or e.scan_code <= 0:
             return True
         sc = norm_scan(e.scan_code)
@@ -605,7 +605,7 @@ class Dictation:
         else:
             self._release()
 
-    # --- Aufnahme ---
+    # --- recording ---
     def _cb(self, indata, frames, t, status):
         self.frames.append(indata.copy())
 
@@ -627,7 +627,7 @@ class Dictation:
 
     def _can_record(self):
         if self.model is None:
-            log.warning("Aufnahme abgelehnt: %s", self.model_status)
+            log.warning("Recording rejected: %s", self.model_status)
             self.beep(200, 300)
             return False
         return True
@@ -645,7 +645,7 @@ class Dictation:
         try:
             self._open_stream()
         except Exception as ex:  # noqa: BLE001
-            log.error("Mikrofon: %s", ex)
+            log.error("Microphone: %s", ex)
             self.beep(200, 300)
             return
         self.recording = True
@@ -668,7 +668,7 @@ class Dictation:
         try:
             self._open_stream()
         except Exception as ex:  # noqa: BLE001
-            log.error("Mikrofon: %s", ex)
+            log.error("Microphone: %s", ex)
             self.beep(200, 300)
             return
         self.armed = True
@@ -708,14 +708,14 @@ class Dictation:
             self._close_stream()
             self.frames = []
 
-    # --- Transkription ---
+    # --- transcription ---
     def _worker(self):
         while True:
             audio = self.jobs.get()
             try:
                 self._transcribe(audio)
             except Exception:  # noqa: BLE001
-                log.exception("Worker-Fehler")
+                log.exception("Worker error")
             finally:
                 self.busy -= 1
 
@@ -723,12 +723,12 @@ class Dictation:
         dur = len(audio) / SAMPLE_RATE
         peak = float(np.abs(audio).max()) if len(audio) else 0.0
         rms = float(np.sqrt((audio ** 2).mean())) if len(audio) else 0.0
-        save_wav(os.path.join(DATA, "letzte_aufnahme.wav"), audio)
+        save_wav(os.path.join(DATA, "last_recording.wav"), audio)
         if dur < MIN_AUDIO:
-            log.info("%.1fs Audio zu kurz, verworfen.", dur)
+            log.info("%.1fs of audio is too short, discarded.", dur)
             return
         if peak < 0.001:
-            log.warning("%.1fs Audio ist stumm (Spitze %.4f) - Mikrofon stumm/falsches Geraet?", dur, peak)
+            log.warning("%.1fs audio is silent (peak %.4f) - microphone muted or wrong device?", dur, peak)
             self.beep(200, 300)
             return
         if peak < 0.5:
@@ -736,11 +736,11 @@ class Dictation:
         t0 = time.time()
         srv = self.model
         if srv is None:
-            log.warning("Kein Modell geladen, Aufnahme verworfen.")
+            log.warning("No model loaded, recording discarded.")
             self.beep(200, 300)
             return
         text = " ".join(srv.transcribe(audio, self.lang()).split())
-        log.info("%.1fs Audio (Spitze %.3f, RMS %.4f) -> %.2fs [%s %s Bit]: %s",
+        log.info("%.1fs Audio (peak %.3f, RMS %.4f) -> %.2fs [%s %s bit]: %s",
                  dur, peak, rms, time.time() - t0, self.model_id, self.model_prec, text)
         if text:
             self._paste(text + " ")
@@ -767,9 +767,9 @@ class Dictation:
             pyperclip.copy(old)
 
 
-# ---------------- Textfeld-Erkennung ----------------
+# ---------------- text field detection ----------------
 class FocusWatcher:
-    """Prueft regelmaessig, ob gerade ein Textfeld den Fokus hat (UI Automation + Caret)."""
+    """Checks regularly whether a text field has the focus (UI Automation + caret)."""
     EDIT, DOCUMENT, COMBO = 50004, 50030, 50003
     VALUE_PATTERN = 10002
 
@@ -804,7 +804,7 @@ class FocusWatcher:
             uia = comtypes.CoCreateInstance(CUIAutomation._reg_clsid_, interface=IUIAutomation,
                                             clsctx=comtypes.CLSCTX_INPROC_SERVER)
         except Exception as e:  # noqa: BLE001
-            log.warning("UI Automation nicht verfuegbar (%s), nutze nur Caret.", e)
+            log.warning("UI Automation is not available (%s), using the caret only.", e)
         while True:
             time.sleep(0.3)
             if not self.enabled:
@@ -834,7 +834,7 @@ class FocusWatcher:
             self.text_focus = found
 
 
-# ---------------- Oberflaeche ----------------
+# ---------------- user interface ----------------
 COLORS = {"rec": "#e01b24", "busy": "#ff9900", "idle": "#3a3f47"}
 KEY = "#010101"
 
@@ -862,7 +862,7 @@ def make_noactivate(win):
 
 
 class CursorDot:
-    """Punkt am Mauszeiger waehrend Aufnahme (rot) und Erkennung (orange)."""
+    """Dot at the mouse pointer while recording (red) and recognizing (orange)."""
     SIZE = 16
 
     def __init__(self, root, d):
@@ -902,8 +902,8 @@ class CursorDot:
 
 
 class FloatButton:
-    """Schwebender Mikrofon-Button. Klick = Aufnahme starten/stoppen, ziehen = verschieben.
-    Er nimmt den Fokus nicht weg, der Text landet im aktiven Textfeld."""
+    """Floating microphone button. Click = start/stop recording, drag = move.
+    It does not take the focus, the text goes into the active text field."""
     SIZE = 52
 
     def __init__(self, root, app):
@@ -1000,37 +1000,37 @@ class SettingsWindow:
         main.pack(fill="both", expand=True)
 
         # --- Hotkey ---
-        hk = ttk.LabelFrame(main, text="Tastenkürzel", padding=10)
+        hk = ttk.LabelFrame(main, text="Hotkey", padding=10)
         hk.grid(row=0, column=0, sticky="ew", **pad)
-        ttk.Label(hk, text="Taste:").grid(row=0, column=0, sticky="w")
+        ttk.Label(hk, text="Key:").grid(row=0, column=0, sticky="w")
         self.hk_label = ttk.Label(hk, text=cfg["hotkey_label"], font=("Segoe UI", 10, "bold"), width=22)
         self.hk_label.grid(row=0, column=1, sticky="w", padx=6)
-        self.hk_btn = ttk.Button(hk, text="Ändern …", command=self.capture_hotkey)
+        self.hk_btn = ttk.Button(hk, text="Change …", command=self.capture_hotkey)
         self.hk_btn.grid(row=0, column=2, padx=4)
         ttk.Button(hk, text="Caps Lock", command=lambda: self.set_hotkey([58], "Caps Lock")).grid(
             row=0, column=3, padx=4)
         self.mode = tk.StringVar(value=cfg["mode"])
-        ttk.Radiobutton(hk, text="Umschalten (drücken = Start, nochmal drücken = Stopp)",
+        ttk.Radiobutton(hk, text="Toggle (press = start, press again = stop)",
                         variable=self.mode, value="toggle", command=self.save_mode).grid(
             row=1, column=0, columnspan=4, sticky="w", pady=(8, 0))
-        ttk.Radiobutton(hk, text="Halten (gedrückt halten, loslassen = Stopp)",
+        ttk.Radiobutton(hk, text="Hold (keep pressed, release = stop)",
                         variable=self.mode, value="hold", command=self.save_mode).grid(
             row=2, column=0, columnspan=4, sticky="w")
 
-        # --- Modelle ---
-        mf = ttk.LabelFrame(main, text="Modelle", padding=10)
+        # --- models ---
+        mf = ttk.LabelFrame(main, text="Models", padding=10)
         mf.grid(row=1, column=0, sticky="ew", **pad)
-        ttk.Label(mf, text="Modell anklicken, darunter die Quantisierung wählen, dann „Verwenden“.   "
-                           "Laufzeit: whisper.cpp", foreground="#555").grid(
+        ttk.Label(mf, text="Click a model, pick the quantization below, then “Use”.   "
+                           "Runtime: whisper.cpp", foreground="#555").grid(
             row=0, column=0, columnspan=4, sticky="w", pady=(0, 6))
         cols = ("name", "size", "desc", "status")
         self.tree = ttk.Treeview(mf, columns=cols, show="headings", height=len(CATALOG), selectmode="browse")
-        for c, t, wdt in (("name", "Modell", 100), ("size", "Größe", 80), ("desc", "Beschreibung", 270),
+        for c, t, wdt in (("name", "Model", 100), ("size", "Size", 80), ("desc", "Description", 270),
                           ("status", "Status", 190)):
             self.tree.heading(c, text=t)
             self.tree.column(c, width=wdt, anchor="w")
         act_m, act_p = cfg["model"], cfg.get("precision", "16")
-        # gewaehlte Stufe je Modell: aktive, sonst groesste vorhandene, sonst 16 Bit
+        # chosen precision per model: the active one, else the largest available, else 16 bit
         self.choice = {}
         for c in CATALOG:
             mid = c[0]
@@ -1043,7 +1043,7 @@ class SettingsWindow:
 
         qf = ttk.Frame(mf)
         qf.grid(row=2, column=0, columnspan=4, sticky="w", pady=(8, 0))
-        ttk.Label(qf, text="Quantisierung:").pack(side="left")
+        ttk.Label(qf, text="Quantization:").pack(side="left")
         self.prec = tk.StringVar(value=act_p)
         self.prec_btns = {}
         for p in PRECISIONS:
@@ -1053,9 +1053,9 @@ class SettingsWindow:
         self.prec_hint = ttk.Label(qf, text="", foreground="#555")
         self.prec_hint.pack(side="left", padx=(14, 0))
 
-        self.b_dl = ttk.Button(mf, text="Herunterladen", command=self.download)
-        self.b_use = ttk.Button(mf, text="Verwenden", command=self.use_model)
-        self.b_del = ttk.Button(mf, text="Löschen", command=self.delete_model)
+        self.b_dl = ttk.Button(mf, text="Download", command=self.download)
+        self.b_use = ttk.Button(mf, text="Use", command=self.use_model)
+        self.b_del = ttk.Button(mf, text="Delete", command=self.delete_model)
         self.b_dl.grid(row=3, column=0, sticky="w", pady=(8, 0))
         self.b_use.grid(row=3, column=1, sticky="w", pady=(8, 0), padx=6)
         self.b_del.grid(row=3, column=2, sticky="w", pady=(8, 0))
@@ -1066,47 +1066,47 @@ class SettingsWindow:
         self.tree.selection_set(act_m)
         self.tree.see(act_m)
 
-        # --- Sprache / Mikrofon ---
-        gf = ttk.LabelFrame(main, text="Aufnahme", padding=10)
+        # --- language / microphone ---
+        gf = ttk.LabelFrame(main, text="Recording", padding=10)
         gf.grid(row=2, column=0, sticky="ew", **pad)
-        ttk.Label(gf, text="Sprache:").grid(row=0, column=0, sticky="w")
+        ttk.Label(gf, text="Language:").grid(row=0, column=0, sticky="w")
         self.lang = ttk.Combobox(gf, state="readonly", width=28, values=[n for _, n in LANGS])
         self.lang.current([c for c, _ in LANGS].index(cfg.get("language", "de")))
         self.lang.bind("<<ComboboxSelected>>", self.save_lang)
         self.lang.grid(row=0, column=1, sticky="w", padx=6, pady=2)
-        ttk.Label(gf, text="Mikrofon:").grid(row=1, column=0, sticky="w")
+        ttk.Label(gf, text="Microphone:").grid(row=1, column=0, sticky="w")
         _, self.devs = input_devices()
-        self.dev = ttk.Combobox(gf, state="readonly", width=45, values=["Windows-Standard"] + self.devs)
+        self.dev = ttk.Combobox(gf, state="readonly", width=45, values=["Windows default"] + self.devs)
         cur = cfg.get("device") or ""
         self.dev.current(self.devs.index(cur) + 1 if cur in self.devs else 0)
         self.dev.bind("<<ComboboxSelected>>", self.save_dev)
         self.dev.grid(row=1, column=1, sticky="w", padx=6, pady=2)
-        # Mausrad darf Sprache/Mikrofon nicht versehentlich umstellen
+        # the mouse wheel must not change language/microphone by accident
         for cb in (self.lang, self.dev):
             cb.bind("<MouseWheel>", lambda e: "break")
 
-        # --- Button / Sonstiges ---
-        of = ttk.LabelFrame(main, text="Anzeige und Start", padding=10)
+        # --- button / other ---
+        of = ttk.LabelFrame(main, text="Display and startup", padding=10)
         of.grid(row=3, column=0, sticky="ew", **pad)
         self.v_float = tk.BooleanVar(value=cfg.get("float_button", True))
         self.v_only = tk.BooleanVar(value=cfg.get("float_only_text", True))
         self.v_beeps = tk.BooleanVar(value=cfg.get("beeps", True))
         self.v_auto = tk.BooleanVar(value=os.path.exists(STARTUP_LNK))
-        ttk.Checkbutton(of, text="Schwebenden Mikrofon-Button anzeigen (ziehen zum Verschieben)",
+        ttk.Checkbutton(of, text="Show floating microphone button (drag to move)",
                         variable=self.v_float, command=self.save_flags).grid(row=0, column=0, sticky="w")
-        ttk.Checkbutton(of, text="    … nur wenn gerade ein Textfeld aktiv ist",
+        ttk.Checkbutton(of, text="    … only while a text field is active",
                         variable=self.v_only, command=self.save_flags).grid(row=1, column=0, sticky="w")
-        ttk.Checkbutton(of, text="Töne bei Start/Stopp", variable=self.v_beeps,
+        ttk.Checkbutton(of, text="Sounds on start/stop", variable=self.v_beeps,
                         command=self.save_flags).grid(row=2, column=0, sticky="w")
-        ttk.Checkbutton(of, text="Mit Windows starten", variable=self.v_auto,
+        ttk.Checkbutton(of, text="Start with Windows", variable=self.v_auto,
                         command=self.save_auto).grid(row=3, column=0, sticky="w")
 
         bf = ttk.Frame(main)
         bf.grid(row=4, column=0, sticky="ew", padx=10, pady=(4, 0))
-        ttk.Button(bf, text="Log öffnen", command=lambda: os.startfile(os.path.join(DATA, "diktat.log"))).pack(
+        ttk.Button(bf, text="Open log", command=lambda: os.startfile(os.path.join(DATA, "diktat.log"))).pack(
             side="left")
-        ttk.Button(bf, text="Schließen", command=self.close).pack(side="right")
-        ttk.Button(bf, text="Beenden", command=app.quit).pack(side="right", padx=6)
+        ttk.Button(bf, text="Close", command=self.close).pack(side="right")
+        ttk.Button(bf, text="Quit", command=app.quit).pack(side="right", padx=6)
 
         self.refresh()
         self.w.update_idletasks()
@@ -1114,7 +1114,7 @@ class SettingsWindow:
         self.w.geometry(f"+{(sw - self.w.winfo_width()) // 2}+{(sh - self.w.winfo_height()) // 3}")
         self.show()
 
-    # --- Fenster ---
+    # --- window ---
     def show(self):
         self.w.deiconify()
         self.w.lift()
@@ -1135,7 +1135,7 @@ class SettingsWindow:
 
     # --- Hotkey ---
     def capture_hotkey(self):
-        self.hk_label.configure(text="Taste(n) drücken …")
+        self.hk_label.configure(text="Press key(s) …")
         self.hk_btn.state(["disabled"])
         held, combo, names = set(), [], []
 
@@ -1159,16 +1159,16 @@ class SettingsWindow:
         self.d.apply_hotkey()
         self.hk_label.configure(text=label)
         self.hk_btn.state(["!disabled"])
-        log.info("Neuer Hotkey: %s %s", label, scans)
+        log.info("New hotkey: %s %s", label, scans)
 
     def save_mode(self):
         self.app.cfg["mode"] = self.mode.get()
         save_config(self.app.cfg)
         self.d.apply_hotkey()
 
-    # --- Modelle ---
+    # --- models ---
     def sel(self):
-        """(markiertes Modell, gewählte Stufe)."""
+        """(selected model, chosen precision)."""
         s = self.tree.selection()
         if not s:
             return None, None
@@ -1218,9 +1218,9 @@ class SettingsWindow:
         if not mid or not prec or not is_downloaded(mid, prec):
             return
         if self.is_active(mid, prec):
-            messagebox.showinfo(APP, "Diese Datei ist gerade aktiv. Wähle erst eine andere aus.", parent=self.w)
+            messagebox.showinfo(APP, "This file is in use. Select another one first.", parent=self.w)
             return
-        if messagebox.askyesno(APP, f"{CAT[mid][1]} ({prec} Bit) von der Festplatte löschen?", parent=self.w):
+        if messagebox.askyesno(APP, f"{CAT[mid][1]} ({prec} bit): delete from disk?", parent=self.w):
             self.app.mm.delete(mid, prec)
             self.refresh()
 
@@ -1247,17 +1247,17 @@ class SettingsWindow:
         for p in precs_for(mid):
             if mm.downloading(mid, p):
                 done, total, phase = mm.progress[mm.key(mid, p)]
-                return f"{phase} {p} Bit … {min(99, int(done * 100 / max(total, 1)))} %"
+                return f"{phase} {p} bit … {min(99, int(done * 100 / max(total, 1)))} %"
         if self.d.loading and mid == self.app.cfg["model"]:
-            return f"wird geladen ({self.app.cfg.get('precision')} Bit) …"
+            return f"loading ({self.app.cfg.get('precision')} bit) …"
         have = downloaded_precs(mid)
         if mid == self.d.model_id:
             rest = [p for p in have if p != self.d.model_prec]
-            return f"● aktiv ({self.d.model_prec} Bit)" + (f", auch {', '.join(rest)}" if rest else "")
+            return f"● active ({self.d.model_prec} bit)" + (f", also{', '.join(rest)}" if rest else "")
         if have:
-            return "vorhanden: " + ", ".join(have) + " Bit"
+            return "downloaded: " + ", ".join(have) + " bit"
         if any(mm.key(mid, p) in mm.errors for p in precs_for(mid)):
-            return "Fehler beim Download"
+            return "Download failed"
         return "—"
 
     def _set_row(self, iid, values):
@@ -1268,7 +1268,7 @@ class SettingsWindow:
     def _size(mid, p):
         mb = approx_mb(mid, p)
         size = f"{mb / 1024:.1f} GB" if mb >= 1000 else f"{mb:.0f} MB"
-        return ("ca. " + size) if hf_file(mid, p) is None else size
+        return ("about " + size) if hf_file(mid, p) is None else size
 
     def refresh(self):
         mm = self.app.mm
@@ -1280,7 +1280,7 @@ class SettingsWindow:
         for pid, b in self.prec_btns.items():
             b.state(["!disabled"] if pid in allowed else ["disabled"])
         if p:
-            have = "vorhanden" if is_downloaded(mid, p) else "nicht heruntergeladen"
+            have = "downloaded" if is_downloaded(mid, p) else "not downloaded"
             self.prec_hint.configure(text=f"{PREC[p][3]} · {self._size(mid, p)} · {have}")
         else:
             self.prec_hint.configure(text="")
@@ -1298,11 +1298,11 @@ class SettingsWindow:
             self.pbar.configure(value=100 if dl else 0)
         status = self.d.model_status
         if k in mm.errors:
-            status = f"Download-Fehler: {mm.errors[k][:160]}"
+            status = f"Download error: {mm.errors[k][:160]}"
         elif p and not dl and not busy:
-            status += ("   ·   „Verwenden“ lädt diese Datei herunter und schaltet um."
+            status += ("   ·   “Use” downloads this file and switches to it."
                        if hf_file(mid, p) else
-                       f"   ·   {p} Bit wird aus der 16-Bit-Datei lokal erzeugt („Verwenden“).")
+                       f"   ·   {p} bit is created locally from the 16-bit file (“Use”).")
         self.model_status.configure(text=status)
 
 
@@ -1334,7 +1334,7 @@ class App:
             self.call(self.open_settings)
         if not os.path.exists(CONFIG_PATH):
             save_config(self.cfg)
-        log.info("Bereit: %s (%s) zum Diktieren.", self.cfg["hotkey_label"], self.cfg["mode"])
+        log.info("Ready: %s (%s) to dictate.", self.cfg["hotkey_label"], self.cfg["mode"])
         self.root.after(30, self.tick)
 
     def call(self, fn):
@@ -1345,15 +1345,15 @@ class App:
             import pystray
             self.tray_imgs = {k: make_icon_image(v) for k, v in COLORS.items()}
             menu = pystray.Menu(
-                pystray.MenuItem("Einstellungen", lambda: self.call(self.open_settings), default=True),
-                pystray.MenuItem("Aufnahme starten/stoppen",
+                pystray.MenuItem("Settings", lambda: self.call(self.open_settings), default=True),
+                pystray.MenuItem("Start/stop recording",
                                  lambda: threading.Thread(target=self.d.toggle, daemon=True).start()),
                 pystray.Menu.SEPARATOR,
-                pystray.MenuItem("Beenden", lambda: self.call(self.quit)))
+                pystray.MenuItem("Quit", lambda: self.call(self.quit)))
             self.tray = pystray.Icon("WhisperDiktat", self.tray_imgs["idle"], APP, menu)
             self.tray.run_detached()
         except Exception:  # noqa: BLE001
-            log.exception("Tray-Symbol fehlgeschlagen")
+            log.exception("Tray icon failed")
 
     def open_settings(self):
         if self.settings and self.settings.alive():
@@ -1363,7 +1363,7 @@ class App:
             self.settings = SettingsWindow(self)
 
     def quit(self):
-        log.info("Beende.")
+        log.info("Quitting.")
         self.d.shutdown()
         try:
             keyboard.unhook_all()
@@ -1389,7 +1389,7 @@ class App:
         if self.tray and st != self.tray_state:
             self.tray_state = st
             self.tray.icon = self.tray_imgs[st]
-            self.tray.title = {"rec": f"{APP}: Aufnahme läuft", "busy": f"{APP}: erkenne …"}.get(
+            self.tray.title = {"rec": f"{APP}: recording", "busy": f"{APP}: recognizing …"}.get(
                 st, f"{APP} – {self.cfg['hotkey_label']}")
         if self.settings and self.settings.alive() and self.settings.w.state() == "normal":
             self._ref = getattr(self, "_ref", 0) + 1
