@@ -1,0 +1,8 @@
+keyboard
+numpy
+pyperclip
+sounddevice
+pillow
+pystray
+comtypes
+pyinstaller
